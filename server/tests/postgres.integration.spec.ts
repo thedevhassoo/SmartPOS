@@ -45,7 +45,7 @@ describe.skipIf(!url)('PostgreSQL transaction integration', () => {
                     id: string;
                 };
             }) => store.transaction(state => call(state, 'sales.push', {
-                draft: draft.draft.id, key: draft.draft.id, paid: '10', paymentChecked: true
+                draft: draft.draft.id, key: draft.draft.id, paid: '10', cashReceived: '20.50', paymentChecked: true
             }));
             const outcomes = await Promise.allSettled(drafts.map(push));
             expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(1);
@@ -54,6 +54,13 @@ describe.skipIf(!url)('PostgreSQL transaction integration', () => {
             const persisted = await store.transaction(state => state.sales.filter(sale => sale.draft === winner.draft.id));
             expect(persisted).toHaveLength(1);
             expect(persisted[0].id).toBe(receipt.id);
+            expect(persisted[0].cashReceived).toBe(2050);
+            expect(persisted[0].changeDue).toBe(1050);
+            expect(persisted[0].total).toBe(1000);
+            const historical = await store.transaction(state => call(state, 'sales.receipt', { id: receipt.id })) as Sale;
+            expect(historical.cashReceived).toBe(2050);
+            expect(historical.changeDue).toBe(1050);
+            await expect(store.pool.query('UPDATE smartpos.sales SET "changeDue" = 0 WHERE id = $1', [receipt.id])).rejects.toThrow(/sales_payment_details_consistent/);
             const stock = await store.transaction(state => state.batches.filter(b => b.product === product.id).reduce((sum, b) => sum + b.quantity, 0));
             expect(stock).toBe(0);
         }

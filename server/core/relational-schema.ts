@@ -69,6 +69,8 @@ export const schema = {
         "subtotal": "number",
         "discount": "number",
         "total": "number",
+        "cashReceived": "number",
+        "changeDue": "number",
         "offer": "text",
         "offerSnapshot": "json"
     },

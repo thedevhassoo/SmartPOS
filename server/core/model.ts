@@ -79,6 +79,9 @@ export type Sale = {
     subtotal: number;
     discount: number;
     total: number;
+    // Null on legacy sales where the tender was never recorded.
+    cashReceived: number | null;
+    changeDue: number | null;
     offer: string | null;
     offerSnapshot?: Offer | null;
     lines: SaleLine[];

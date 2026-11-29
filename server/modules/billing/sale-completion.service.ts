@@ -10,7 +10,12 @@ export const salesPush: Handler = ({ s, u, body, n }) => {
     const key = str(body.key, 'Idempotency key', 128);
     const draftId = str(body.draft, 'Saved draft');
     const paid = money(body.paid);
-    const fingerprint = JSON.stringify([draftId, paid, body.paymentChecked === true]);
+    // Preserve compatibility with historical requests that supplied only net paid.
+    // New clients send the actual amount tendered in PKR; the server derives change.
+    const cashReceived = body.cashReceived === undefined ? null : money(body.cashReceived);
+    const fingerprint = JSON.stringify(cashReceived === null
+        ? [draftId, paid, body.paymentChecked === true]
+        : [draftId, paid, body.paymentChecked === true, cashReceived]);
     const prior = s.sales.find(x => x.key === key);
     if (prior) {
         if (prior.owner !== u.id || prior.fingerprint !== fingerprint) {
@@ -32,6 +37,10 @@ export const salesPush: Handler = ({ s, u, body, n }) => {
     if (q.total !== paid) {
         fail('Paid amount differs from current bill; reconcile external payment', 409);
     }
+    if (cashReceived !== null && cashReceived < q.total) {
+        fail('Amount received must cover the current bill total', 409);
+    }
+    const changeDue = cashReceived === null ? null : cashReceived - q.total;
     for (const l of q.lines) {
         if (available(s, l.product, n) < l.quantity) {
             fail('Insufficient Available Stock', 409);
@@ -39,12 +48,12 @@ export const salesPush: Handler = ({ s, u, body, n }) => {
     }
     const lines = q.lines.map(l => ({ ...l, allocations: take(s, l.product, l.quantity, n) }));
     const sale: Sale = {
-        ...q, offerSnapshot: q.offer ? structuredClone(s.offers.find(o => o.id === q.offer) ?? null) : null, lines, id: id(), draft: d.id, owner: u.id, key, fingerprint, at: stamp(n)
+        ...q, cashReceived, changeDue, offerSnapshot: q.offer ? structuredClone(s.offers.find(o => o.id === q.offer) ?? null) : null, lines, id: id(), draft: d.id, owner: u.id, key, fingerprint, at: stamp(n)
     };
     s.sales.push(sale);
     d.completed = sale.id;
     audit(s, u, 'sale.completed', {
-        sale: sale.id, total: sale.total, allocations: lines.map(l => ({ product: l.product, batches: l.allocations }))
+        sale: sale.id, total: sale.total, cashReceived, changeDue, allocations: lines.map(l => ({ product: l.product, batches: l.allocations }))
     }, n);
     return receipt(sale);
 };
