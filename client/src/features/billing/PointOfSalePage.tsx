@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
 import { Alert, Button, Checkbox, Chip, CircularProgress, FormControlLabel, IconButton, InputAdornment, TextField } from '@mui/material';
 import { Barcode, CheckCircle2, Minus, Plus, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatedValue } from '../../components/AnimatedValue';
 import { api, cash } from '../../api';
+import { printReceipt } from '../../components/ReceiptPrint';
+import { ReceiptDetails } from '../../components/ReceiptDetails';
+import { paymentBreakdown, paymentDecimal } from './payment';
 import { Card, Table, all, useLoad, type Page, type Row } from '../../ui';
 type Product = {
     id: string;
@@ -38,6 +43,7 @@ const summaries = import.meta.glob<{
 }>('../offers/*.tsx', { eager: true });
 const OfferSummary = Object.values(summaries).find(module => module.OfferPricingSummary)?.OfferPricingSummary;
 function Checkout() {
+    const reduced = useReducedMotion();
     const [code, setCode] = useState('');
     const [name, setName] = useState('');
     const [found, setFound] = useState<Product[]>([]);
@@ -52,6 +58,8 @@ function Checkout() {
     const [checked, setChecked] = useState(false);
     const [receipt, setReceipt] = useState<Row | null>(null);
     const [busy, setBusy] = useState(false);
+    const [retryPayment, setRetryPayment] = useState<{ draft: string; paid: string; received: number; change: number } | null>(null);
+    const frozen = busy || retryPayment !== null;
     const [quoting, setQuoting] = useState(false);
     const [scanning, setScanning] = useState(0);
     const drafts = useLoad<Draft[]>('drafts.list', []);
@@ -62,6 +70,8 @@ function Checkout() {
     const barcodeBuffer = useRef('');
     const signature = JSON.stringify(entries);
     const saved = !!draft && signature === savedSignature;
+    const payment = quote ? paymentBreakdown(paid, quote.total) : null;
+    const paymentSufficient = payment !== null && payment.shortfall === 0;
     function add(product: Product) {
         setCatalog(old => ({ ...old, [product.id]: product }));
         setEntries(old => old.some(x => x.product === product.id) ? old.map(x => x.product === product.id ? { ...x, quantity: x.quantity + 1 } : x) : [...old, { product: product.id, quantity: 1 }]);
@@ -80,7 +90,7 @@ function Checkout() {
         api<Quote>('drafts.quote', { items: entries }).then(result => {
             if (request.current === current) {
                 setQuote(result);
-                setPaid((result.total / 100).toFixed(2));
+                setPaid(paymentDecimal(result.total));
             }
         }).catch(e => {
             if (request.current === current) {
@@ -94,7 +104,7 @@ function Checkout() {
     }, [entries]);
     function scan() {
         const value = barcodeBuffer.current.trim();
-        if (!value || locked.current) {
+        if (!value || locked.current || retryPayment) {
             return;
         }
         // Clear synchronously, preventing duplicate handling of the same terminator.
@@ -121,7 +131,7 @@ function Checkout() {
         input.current?.focus();
     }
     async function save() {
-        if (locked.current || scanning || quoting || !quote) {
+        if (locked.current || scanning || quoting || !quote || retryPayment) {
             return;
         }
         locked.current = true;
@@ -135,7 +145,7 @@ function Checkout() {
             setDraft(result.draft.id);
             setSavedSignature(signature);
             setQuote(result.quote);
-            setPaid((result.quote.total / 100).toFixed(2));
+            setPaid(paymentDecimal(result.quote.total));
             setChecked(false);
             setNotice('Draft saved. Stock has not changed.');
             await drafts.refresh();
@@ -149,35 +159,69 @@ function Checkout() {
         }
     }
     async function push() {
-        if (locked.current || scanning || quoting || !saved || !checked || !quote) {
-            return;
-        }
+        if (locked.current || scanning || quoting || (!retryPayment && (!checked || !quote || !paymentSufficient))) return;
         locked.current = true;
         setBusy(true);
         setError('');
         try {
-            // Draft ID is a stable logical Push key; retries must carry the same payload.
-            const result = await api<Row>('sales.push', {
-                draft, key: draft, paid, paymentChecked: checked
-            });
+            let payment = retryPayment;
+            if (!payment) {
+                const amounts = quote ? paymentBreakdown(paid, quote.total) : null;
+                if (!quote || !amounts || amounts.shortfall > 0) {
+                    throw new Error('The amount received must cover the current bill total.');
+                }
+                const confirmedTotal = quote.total;
+                let draftId = draft;
+                if (!saved) {
+                    const result = await api<{ draft: Draft; quote: Quote }>('drafts.save', { id: draft || undefined, items: entries });
+                    draftId = result.draft.id;
+                    setDraft(draftId);
+                    setSavedSignature(signature);
+                    setQuote(result.quote);
+                    if (confirmedTotal !== result.quote.total) {
+                        // Keep the actual amount tendered; require confirmation of the new change.
+                        setChecked(false);
+                        throw new Error('The bill total changed. Reconcile the external payment before pushing.');
+                    }
+                }
+                // The server verifies net payment and stores tender and change atomically.
+                payment = { draft: draftId, paid: amounts.netPaid, received: amounts.received, change: amounts.change };
+                setRetryPayment(payment);
+            }
+            const result = await api<Row>('sales.push', { draft: payment.draft, key: payment.draft, paid: payment.paid, cashReceived: paymentDecimal(payment.received), paymentChecked: true });
+            setRetryPayment(null);
             setDraft('');
             setSavedSignature('');
             setEntries([]);
             setQuote(null);
+            // Use persisted server values rather than rebuilding the receipt locally.
             setReceipt(result);
             setNotice('Sale completed.');
             setChecked(false);
             await drafts.refresh();
-        }
-        catch (e) {
-            setError((e as Error).message + ' If the outcome is uncertain, retry with the same saved bill and payment amount. Do not collect payment again.');
-        }
-        finally {
+        } catch (e) {
+            const message = (e as Error).message;
+            // A server-declared validation failure is not an uncertain network outcome.
+            // Preserve the stable key for a network failure; do not edit or collect payment again.
+            if (/insufficient available stock|paid amount differs|verify external payment|amount received must cover/i.test(message)) {
+                setRetryPayment(null);
+                setChecked(false);
+                if (/paid amount differs/i.test(message)) {
+                    try {
+                        setQuote(await api<Quote>('drafts.quote', { items: entries }));
+                    } catch {
+                        setQuote(null);
+                    }
+                }
+            }
+            setError(message + ' If the outcome is uncertain, retry the same Push; do not collect payment again.');
+        } finally {
             locked.current = false;
             setBusy(false);
         }
     }
     function newDraft() {
+        if (retryPayment) return;
         if (entries.length && !saved && !window.confirm('Discard unsaved changes?')) {
             return;
         }
@@ -194,17 +238,19 @@ function Checkout() {
         {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
             {error}
         </Alert>}
-        {notice && <Alert
+        <AnimatePresence initial={false}>
+        {notice && <motion.div key={notice} initial={reduced ? false : { opacity: 0.3, y: -9 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: reduced ? 1 : 0 }} transition={{ duration: reduced ? 0 : 0.23 }}><Alert
             severity={notice === 'Sale completed.' ? 'success' : 'info'}
             sx={{ mb: 2 }}
             onClose={() => setNotice('')}
         >
             {notice}
-        </Alert>}
+        </Alert></motion.div>}
+        </AnimatePresence>
         <div className="checkout">
             <div>
                 <Card title="Find products">
-                    <div className="scan-hint">
+                    <div className={'scan-hint' + (scanning > 0 ? ' is-scanning' : '')}>
                         <Barcode size={20}/>
                         <div>
                             <strong>USB barcode scanner ready</strong>
@@ -220,7 +266,7 @@ function Checkout() {
                             autoFocus
                             label="Barcode"
                             value={code}
-                            disabled={busy}
+                            disabled={frozen}
                             onChange={e => {
         barcodeBuffer.current = e.target.value;
         setCode(e.target.value);
@@ -231,7 +277,7 @@ function Checkout() {
                                 <Barcode size={18}/>
                             </InputAdornment> } }}
                         />
-                        <Button variant="contained" type="submit" disabled={busy || !code}>Add barcode</Button>
+                        <Button variant="contained" color="secondary" type="submit" disabled={frozen || !code}>Add barcode</Button>
                     </form>
                     <form
                         className="row"
@@ -250,6 +296,7 @@ function Checkout() {
                     >
                         <TextField
                             label="Product name"
+                            disabled={frozen}
                             size="small"
                             value={name}
                             onChange={e => setName(e.target.value)}
@@ -258,14 +305,14 @@ function Checkout() {
                                 <Search size={17}/>
                             </InputAdornment> } }}
                         />
-                        <Button variant="outlined" type="submit" disabled={busy || !name.trim()}>Search</Button>
+                        <Button variant="outlined" type="submit" disabled={frozen || !name.trim()}>Search</Button>
                     </form>
-                    {found.map(product => <div className="product-result" key={product.id}>
+                    {found.map((product, index) => <motion.div className="product-result" key={product.id} initial={reduced ? false : { opacity: 0.4, x: -10 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduced ? 0 : 0.25, delay: reduced ? 0 : Math.min(index, 5) * 0.035 }}>
                         <div className="product-avatar">
                             <ShoppingCart size={18}/>
                         </div>
                         <div className="product-result-main">
-                            <strong>
+                            <strong title={product.name}>
                                 {product.name}
                             </strong>
                             <small>{product.barcode} | {product.location} | {product.available} available</small>
@@ -273,8 +320,8 @@ function Checkout() {
                         <strong>
                             {cash(product.price)}
                         </strong>
-                        <Button size="small" disabled={busy} onClick={() => add(product)}>Add</Button>
-                    </div>)}
+                        <Button size="small" disabled={frozen} onClick={() => add(product)}>Add</Button>
+                    </motion.div>)}
                 </Card>
                 <Card title="Saved drafts">
                     <Table
@@ -283,7 +330,7 @@ function Checkout() {
     }))}
                         columns={['id', 'saved', 'items']}
                         onSelect={row => {
-            if (busy || scanning) {
+            if (frozen || scanning) {
                 return;
             }
             if (entries.length && !saved && !window.confirm('Discard unsaved changes?')) {
@@ -301,14 +348,11 @@ function Checkout() {
                 </Card>
                 {receipt && <Card title="Completed receipt">
                     <div className="receipt-content">
-                        <p><CheckCircle2 size={17}/> Sale completed</p>
+                        <p><motion.span className="receipt-check" initial={reduced ? false : { scale: 0.35, rotate: -35 }} animate={{ scale: 1, rotate: 0 }} transition={reduced ? { duration: 0 } : { type: 'spring', stiffness: 350, damping: 16 }}><CheckCircle2 size={20}/></motion.span> Sale completed</p>
                         <small>Receipt {String(receipt.id)}</small>
-                        <Table rows={(receipt.lines as Row[]) ?? []} columns={['name', 'quantity', 'price', 'total']}/>
-                        <h2>
-                            {cash(Number(receipt.total))}
-                        </h2>
+                        <ReceiptDetails receipt={receipt}/>
                     </div>
-                    <Button variant="outlined" onClick={() => window.print()}>Print receipt</Button>
+                    <Button variant="outlined" onClick={() => { try { printReceipt(receipt); } catch (e) { setError((e as Error).message); } }}>Print receipt</Button>
                 </Card>}
             </div>
             <div>
@@ -316,7 +360,7 @@ function Checkout() {
                     <div className="bill-heading">
                         <Chip
                             size="small"
-                            label={saved ? 'Saved draft' : 'Draft / not saved'}
+                            label={saved ? 'Saved draft' : 'Current bill'}
                             color={saved ? 'success' : 'default'}
                             variant="outlined"
                         />
@@ -330,9 +374,9 @@ function Checkout() {
                     {entries.map(entry => {
             const line = quote?.lines.find(item => item.product === entry.product);
             const product = catalog[entry.product];
-            return <div className="bill-line" key={entry.product}>
+            return <motion.div className="bill-line" key={entry.product} layout={reduced ? false : "position"} initial={reduced ? false : { opacity: 0.4, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: 'easeOut' }}>
                         <div className="bill-line-label">
-                            <strong>
+                            <strong title={String(line?.name ?? product?.name ?? 'Loading item')}>
                                 {String(line?.name ?? product?.name ?? 'Loading item')}
                             </strong>
                             <small>
@@ -343,18 +387,16 @@ function Checkout() {
                             <IconButton
                                 size="small"
                                 aria-label="Decrease quantity"
-                                disabled={busy || entry.quantity <= 1}
+                                disabled={frozen || entry.quantity <= 1}
                                 onClick={() => setEntries(old => old.map(x => x.product === entry.product ? { ...x, quantity: x.quantity - 1 } : x))}
                             >
                                 <Minus size={15}/>
                             </IconButton>
-                            <span>
-                                {entry.quantity}
-                            </span>
+                            <span><AnimatedValue value={entry.quantity}/></span>
                             <IconButton
                                 size="small"
                                 aria-label="Increase quantity"
-                                disabled={busy}
+                                disabled={frozen}
                                 onClick={() => setEntries(old => old.map(x => x.product === entry.product ? { ...x, quantity: x.quantity + 1 } : x))}
                             >
                                 <Plus size={15}/>
@@ -367,12 +409,12 @@ function Checkout() {
                             aria-label="Remove item"
                             size="small"
                             color="error"
-                            disabled={busy}
+                            disabled={frozen}
                             onClick={() => setEntries(old => old.filter(x => x.product !== entry.product))}
                         >
                             <Trash2 size={16}/>
                         </IconButton>
-                    </div>;
+                    </motion.div>;
         })}
                     <div className="bill-total">
                         <div>
@@ -390,46 +432,66 @@ function Checkout() {
                         <div className="total-line">
                             <span>Total</span>
                             <strong>
-                                {quoting ? 'Calculating...' : cash(quote?.total ?? 0)}
+                                <AnimatedValue value={quoting ? 'Calculating...' : cash(quote?.total ?? 0)}/>
                             </strong>
                         </div>
                     </div>
                     <div className="row">
-                        <Button variant="outlined" disabled={busy || scanning > 0} onClick={newDraft}>New draft</Button>
+                        <Button variant="outlined" disabled={frozen || scanning > 0} onClick={newDraft}>New draft</Button>
                         <Button
-                            variant="contained"
+                            variant="outlined"
+                            className="wide-button"
                             sx={{ flex: 1 }}
-                            disabled={busy || scanning > 0 || quoting || !quote}
+                            disabled={frozen || scanning > 0 || quoting || !quote}
                             onClick={() => void save()}
-                        >Save Draft</Button>
+                        >Save for later</Button>
                     </div>
                     {scanning > 0 && <p className="muted">Processing {scanning} scan(s)...</p>}
                 </Card>
                 {hasPush && <Card title="External payment verification">
-                    <p className="muted">Collect and check payment outside SmartPOS. Saving does not change stock.</p>
+                    <p className="muted">Enter the amount received outside SmartPOS. Return any change due, verify payment, then Push directly. The bill is saved automatically.</p>
                     <TextField
                         fullWidth
                         label="Externally paid (PKR)"
+                        slotProps={{ htmlInput: { inputMode: 'decimal' } }}
+                        error={!!quote && !retryPayment && (!payment || payment.shortfall > 0)}
+                        helperText={quote && !payment ? 'Enter a valid amount with up to two decimal places.' : undefined}
                         value={paid}
-                        disabled={busy || !saved}
+                        disabled={frozen || !quote}
                         onChange={e => {
             setPaid(e.target.value);
             setChecked(false);
         }}
                         size="small"
                     />
+                    <div className="payment-breakdown" aria-live="polite">
+                        <div><span>Bill total</span><strong>{cash(quote?.total ?? 0)}</strong></div>
+                        <div><span>Amount received</span><strong>{payment ? cash(payment.received) : '-'}</strong></div>
+                        {payment && payment.shortfall > 0 ? (
+                            <div className="payment-balance payment-shortfall">
+                                <span>Remaining amount</span><strong><AnimatedValue value={cash(payment.shortfall)}/></strong>
+                            </div>
+                        ) : (
+                            <div className="payment-balance payment-change">
+                                <span>Change due</span><strong><AnimatedValue value={payment ? cash(payment.change) : '-'}/></strong>
+                            </div>
+                        )}
+                    </div>
                     <FormControlLabel control={<Checkbox
                             checked={checked}
-                            disabled={!saved || busy}
+                            disabled={!paymentSufficient || frozen || quoting}
                             onChange={e => setChecked(e.target.checked)}
                         />} label="External payment received and checked"/>
+                    {payment && payment.change > 0 && <p className="muted">Return {cash(payment.change)} to the customer before confirming.</p>}
+                    {retryPayment && <Alert severity="warning" sx={{ mb: 2 }}>The prior Push has an uncertain outcome. Retry the same payment without collecting it again.</Alert>}
                     <Button
                         fullWidth
+                        className="wide-button"
                         variant="contained"
-                        disabled={busy || scanning > 0 || quoting || !saved || !checked || !quote}
+                        disabled={busy || scanning > 0 || quoting || (!retryPayment && (!checked || !quote || !paymentSufficient))}
                         onClick={() => void push()}
                     >
-                        {busy ? <CircularProgress size={19} color="inherit"/> : 'Push paid bill'}
+                        {busy ? <CircularProgress size={19} color="inherit"/> : retryPayment ? 'Retry same Push' : 'Push paid bill'}
                     </Button>
                 </Card>}
             </div>

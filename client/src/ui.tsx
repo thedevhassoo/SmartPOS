@@ -32,7 +32,7 @@ export type Field = {
     optional?: boolean;
     value?: string;
 };
-const moneyColumns = new Set(['price', 'cost', 'total', 'subtotal', 'discount', 'amount', 'revenue', 'profit', 'gross', 'net', 'refunded', 'returnCost']);
+const moneyColumns = new Set(['price', 'cost', 'total', 'subtotal', 'discount', 'amount', 'revenue', 'profit', 'gross', 'net', 'refunded', 'returnCost', 'cashReceived', 'changeDue']);
 const statusColumns = new Set(['status', 'state', 'disposition', 'demand', 'trend', 'decision']);
 export function val(v: unknown): string {
     if (v === null || v === undefined || v === '') {
@@ -133,7 +133,7 @@ export function Table({ rows, columns, onSelect }: {
             {displayed.length > 0 ? <table>
                 <thead>
                     <tr>
-                        {cols.map(k => <th key={k}>
+                        {cols.map(k => <th key={k} title={k.replace(/([A-Z])/g, ' $1')}>
                             {k.replace(/([A-Z])/g, ' $1')}
                         </th>)}
                         {onSelect && <th>Action</th>}
@@ -142,7 +142,10 @@ export function Table({ rows, columns, onSelect }: {
                 <tbody>
                     {displayed.map((r, i) => <tr key={String(r.id ?? r.product ?? i)}>
                         {cols.map(k => <td key={k}>
-                            <Cell column={k} value={r[k]}/>
+                            {r[k] !== null && typeof r[k] === 'object' ? <Cell column={k} value={r[k]}/> :
+                                <div className="cell-text" title={moneyColumns.has(k) && typeof r[k] === 'number' ? cash(r[k] as number) : val(r[k])}>
+                                    <Cell column={k} value={r[k]}/>
+                                </div>}
                         </td>)}
                         {onSelect && <td>
                             <Button size="small" variant="outlined" onClick={() => onSelect(r)}>Select</Button>
@@ -167,7 +170,7 @@ export function Card({ title, children }: {
     children: ReactNode;
 }) {
     return <Paper className="panel" elevation={0}>
-        <Typography component="h2" className="panel-title" sx={{ mb: 2, fontWeight: 700 }}>
+        <Typography component="h2" title={title} className="panel-title" sx={{ mb: 2, fontWeight: 700 }}>
             {title}
         </Typography>
         {children}

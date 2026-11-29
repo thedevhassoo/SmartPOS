@@ -17,7 +17,7 @@ export function Login({ onLogin }: {
     return <main className="login-layout">
         <section className="login-intro">
             <Brand />
-            <div className="login-copy">
+            <motion.div className="login-copy" initial={reduced ? false : { opacity: 0.35, x: -22 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduced ? 0 : 0.45, ease: 'easeOut' }}>
                 <span className="eyebrow"><span className="status-dot"/> SINGLE-STORE OPERATIONS</span>
                 <h1>Everything your store needs, in one place.</h1>
                 <p>Keep checkout, stock and business decisions connected to the same reliable records.</p>
@@ -42,14 +42,14 @@ export function Login({ onLogin }: {
                         <small>Understand recorded sales and stock trends.</small>
                     </div>
                 </div>
-            </div>
+            </motion.div>
             <small className="login-footer">SmartPOS | Authorized store access</small>
         </section>
         <section className="login-form-area">
             <motion.div
-                initial={reduced ? false : { opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ duration: 0.18 }}
+                initial={reduced ? false : { opacity: 0.35, y: 24, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ duration: reduced ? 0 : 0.42, ease: 'easeOut' }}
                 className="login-form-wrap"
             >
                 <div className="mobile-brand">

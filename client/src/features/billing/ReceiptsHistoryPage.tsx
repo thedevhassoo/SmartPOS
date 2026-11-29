@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Button, TextField, Alert } from '@mui/material';
-import { api, cash } from '../../api';
+import { api } from '../../api';
+import { printReceipt } from '../../components/ReceiptPrint';
+import { ReceiptDetails } from '../../components/ReceiptDetails';
 import { ActionForm, Card, Table, all, useUser, type Page, type Row } from '../../ui';
 function Receipts() {
     const user = useUser();
@@ -41,18 +43,15 @@ function Receipts() {
         {receipt && <Card title="Completed sale receipt">
             <p>Receipt: {String(receipt.id)}</p>
             <p>Time: {String(receipt.at)}</p>
-            <Table rows={receipt.lines as Row[]} columns={['name', 'barcode', 'quantity', 'price', 'discount', 'total']}/>
-            <h2>
-                {cash(Number(receipt.total))}
-            </h2>
-            <Button onClick={() => window.print()}>Print receipt</Button>
+            <ReceiptDetails receipt={receipt}/>
+            <Button onClick={() => { try { printReceipt(receipt); } catch (e) { setError((e as Error).message); } }}>Print receipt</Button>
         </Card>}
         {user?.role !== 'Cashier' && <>
             <Card title="Authorized transaction history">
                 <Button onClick={() => void run('sales.history')}>Load sales history (management)</Button>
                 <Table
                     rows={rows}
-                    columns={['id', 'at', 'subtotal', 'discount', 'total']}
+                    columns={['id', 'at', 'subtotal', 'discount', 'total', 'cashReceived', 'changeDue']}
                     onSelect={r => {
             setReceipt(r);
             setId(String(r.id));

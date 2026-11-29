@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom';
 import { Alert, Avatar, Button, CircularProgress, CssBaseline, IconButton, InputAdornment, Paper, TextField, ThemeProvider, createTheme } from '@mui/material';
 import { Activity, ArrowRight, Barcode, Boxes, ChartNoAxesCombined, ChevronLeft, CircleHelp, ClipboardList, FileSpreadsheet, History, LayoutDashboard, LogOut, MapPin, Menu, Package, Receipt, RotateCcw, ScanLine, ShieldCheck, ShoppingCart, Sparkles, Store, Tags, Users, Eye, EyeOff } from 'lucide-react';
-import { motion, useReducedMotion } from 'framer-motion';
+import { MotionConfig, motion, useReducedMotion } from 'framer-motion';
 import { api } from './api';
 import { Brand } from './components/Brand';
 import { UserContext, type Page, type User } from './ui';
@@ -17,28 +17,29 @@ const authModules = import.meta.glob<{
     }>;
 }>('./features/identity/*.tsx', { eager: true });
 const Login = Object.values(authModules).find(module => module.Login)?.Login;
-const pages = Object.values(modules).flatMap(module => module.page ? [module.page] : []);
+const retiredPages = new Set(['import-decisions', 'import-results', 'location-management']);
+const pages = Object.values(modules).flatMap(module => module.page && !retiredPages.has(module.page.id) ? [module.page] : []);
 const sections = [
     { title: 'Overview', items: [
             ['dashboard', 'Dashboard', LayoutDashboard], ['pos', 'Point of sale', ScanLine], ['receipts', 'Receipts & history', Receipt]
         ] },
     { title: 'Inventory', items: [
-            ['products', 'Products', Package], ['inventory', 'Inventory & batches', Boxes], ['locations', 'Storage locations', MapPin], ['location-management', 'Location management', MapPin], ['stock-reconciliation', 'Stock reconciliation', ClipboardList], ['stock-alerts', 'Stock & expiry alerts', Activity]
+            ['products', 'Products', Package], ['inventory', 'Inventory & batches', Boxes], ['locations', 'Storage locations', MapPin], ['stock-reconciliation', 'Stock reconciliation', ClipboardList], ['stock-alerts', 'Stock & expiry alerts', Activity]
         ] },
     { title: 'Operations', items: [
-            ['import-preview', 'CSV upload & preview', FileSpreadsheet], ['import-decisions', 'CSV row decisions', FileSpreadsheet], ['import-results', 'CSV import results', FileSpreadsheet], ['offers', 'Scheduled offers', Tags], ['refund-requests', 'Refund requests', RotateCcw], ['refund-management', 'Refund management', History], ['returns', 'Returns & inspection', ShoppingCart]
+            ['import-preview', 'CSV import', FileSpreadsheet], ['offers', 'Scheduled offers', Tags], ['refund-requests', 'Refund requests', RotateCcw], ['refund-management', 'Refund management', History], ['returns', 'Returns & inspection', ShoppingCart]
         ] },
     { title: 'Intelligence & access', items: [['insights', 'AI insights', Sparkles], ['staff', 'Staff accounts', Users]] }
 ] as const;
 const theme = createTheme({
     palette: {
         primary: {
-            main: '#FE9F43', contrastText: '#092C4C', dark: '#E98B32', light: '#FFF2E3'
+            main: '#920004', contrastText: '#FFFFFF', dark: '#5A0006', light: '#D92200'
         },
-        secondary: { main: '#092C4C' },
-        background: { default: '#F8F9FA', paper: '#FFFFFF' },
+        secondary: { main: '#F37100', dark: '#F3500A', contrastText: '#440E11' },
+        background: { default: '#FFFFFF', paper: '#FFF9EB' },
         text: { primary: '#344054', secondary: '#667085' },
-        success: { main: '#218838' }, error: { main: '#DC2626' }, warning: { main: '#B56C06' }
+        success: { main: '#218838' }, error: { main: '#D92200', contrastText: '#FFFFFF' }, warning: { main: '#B56C06' }
     },
     typography: { fontFamily: 'Inter, system-ui, -apple-system, Segoe UI, sans-serif', button: { textTransform: 'none', fontWeight: 650 } },
     shape: { borderRadius: 8 },
@@ -51,6 +52,7 @@ function Workspace({ user, onLogout }: {
     onLogout: () => void;
 }) {
     const [collapsed, setCollapsed] = useState(false);
+    const reducedMotion = useReducedMotion();
     const [logoutError, setLogoutError] = useState('');
     const location = useLocation();
     const visible = pages.filter(p => p.roles.includes(user.role));
@@ -72,7 +74,7 @@ function Workspace({ user, onLogout }: {
                             {section.title}
                         </div>
                         {items.map(([id, title, Icon]) => <NavLink key={id} to={'/' + id} className="navitem" title={title} aria-label={title}>
-                            <Icon size={18} strokeWidth={1.8}/>
+                            <motion.span className="nav-icon" whileHover={reducedMotion ? undefined : { rotate: -8, scale: 1.15 }} whileTap={reducedMotion ? undefined : { scale: 0.88 }} transition={{ type: 'spring', stiffness: 400, damping: 22 }}><Icon size={18} strokeWidth={1.8}/></motion.span>
                             <span>
                                 {title}
                             </span>
@@ -89,7 +91,7 @@ function Workspace({ user, onLogout }: {
                 <header className="header">
                     <div className="row header-left">
                         <IconButton aria-label="Toggle navigation" onClick={() => setCollapsed(!collapsed)}>
-                            {collapsed ? <Menu size={20}/> : <ChevronLeft size={21}/>}
+                            <motion.span key={String(collapsed)} className="nav-toggle-icon" initial={reducedMotion ? false : { rotate: -65, scale: 0.75, opacity: 0.4 }} animate={{ rotate: 0, scale: 1, opacity: 1 }} transition={{ duration: reducedMotion ? 0 : 0.28 }}>{collapsed ? <Menu size={20}/> : <ChevronLeft size={21}/>}</motion.span>
                         </IconButton>
                         <div className="breadcrumb">Workspace <span>/</span> <strong>
                                 {current?.title ?? 'Home'}
@@ -99,7 +101,7 @@ function Workspace({ user, onLogout }: {
                         <span className="store-label"><Store size={16}/> Main store</span>
                         <span className="header-divider"/>
                         <Avatar sx={{
-        bgcolor: '#FFF2E3', color: '#945014', width: 35, height: 35, fontSize: 14, fontWeight: 700
+        bgcolor: '#FFF0DA', color: '#920004', width: 35, height: 35, fontSize: 14, fontWeight: 700
     }}>
                             {user.name.slice(0, 2).toUpperCase()}
                         </Avatar>
@@ -136,7 +138,7 @@ function Workspace({ user, onLogout }: {
                         {visible.map(p => <Route
                             key={p.id}
                             path={'/' + p.id}
-                            element={<>
+                            element={<motion.div key={p.id} className="page-content" initial={reducedMotion ? false : { opacity: 0.35, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reducedMotion ? 0 : 0.34, ease: 'easeOut' }}>
                                 <div className="pagehead">
                                     <div>
                                         <span className="eyebrow">SMARTPOS WORKSPACE</span>
@@ -150,8 +152,11 @@ function Workspace({ user, onLogout }: {
                                     </span>
                                 </div>
                                 <p.component />
-                            </>}
+                            </motion.div>}
                         />)}
+                        <Route path="/import-decisions" element={<Navigate to="/import-preview" replace/>}/>
+                        <Route path="/import-results" element={<Navigate to="/import-preview" replace/>}/>
+                        <Route path="/location-management" element={<Navigate to="/locations" replace/>}/>
                         <Route path="*" element={landing ? <Navigate to={'/' + landing.id} replace/> : <Paper className="panel">
                                 <h2>Workspace ready</h2>
                                 <p>No feature pages have been integrated for this role yet.</p>
@@ -184,7 +189,9 @@ function App() {
 }
 createRoot(document.getElementById('root')!).render(<ThemeProvider theme={theme}>
     <CssBaseline />
-    <BrowserRouter>
-        <App />
-    </BrowserRouter>
+    <MotionConfig reducedMotion="user">
+        <BrowserRouter>
+            <App />
+        </BrowserRouter>
+    </MotionConfig>
 </ThemeProvider>);

@@ -2,6 +2,8 @@ import { Banknote, Receipt, RotateCcw, ChartNoAxesCombined, Package } from 'luci
 import { useState, useEffect } from 'react';
 import { Button, TextField, Alert } from '@mui/material';
 import { BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import { motion, useReducedMotion } from 'framer-motion';
+import { AnimatedValue } from '../../components/AnimatedValue';
 import { api, cash } from '../../api';
 import { Card, Table, managers, type Page, type Row } from '../../ui';
 type Report = {
@@ -20,6 +22,7 @@ type Report = {
 };
 const pkDay = (d: Date) => new Date(d.getTime() + 5 * 3600000).toISOString().slice(0, 10);
 function Dashboard() {
+    const reduced = useReducedMotion();
     const [report, setReport] = useState<Report | null>(null), [from, setFrom] = useState(pkDay(new Date(Date.now() - 29 * 86400000))), [to, setTo] = useState(pkDay(new Date())), [error, setError] = useState('');
     async function load(f = from, t = to) {
         try {
@@ -91,7 +94,11 @@ function Dashboard() {
                 {
                     label: 'Units sold', value: report.units, Icon: Package
                 }
-            ].map(({ label, value, Icon }) => <div className="kpi" key={label}>
+            ].map(({ label, value, Icon }, index) => <motion.div className="kpi" key={label}
+                    initial={reduced ? false : { opacity: 0.35, y: 18, scale: 0.96 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    whileHover={reduced ? undefined : { y: -4 }}
+                    transition={{ duration: reduced ? 0 : 0.32, delay: reduced ? 0 : index * 0.045, ease: 'easeOut' }}>
                     <div className="kpi-icon">
                         <Icon size={21}/>
                     </div>
@@ -99,9 +106,9 @@ function Dashboard() {
                         {label}
                     </span>
                     <strong>
-                        {value}
+                        <AnimatedValue value={value}/>
                     </strong>
-                </div>)}
+                </motion.div>)}
             </div>
             <Card title="Gross recorded sales by day">
                 <p className="muted">Actual completed sales in PKR. Draft bills and pending refunds are excluded.</p>
@@ -112,7 +119,7 @@ function Dashboard() {
                             <XAxis dataKey="date"/>
                             <YAxis />
                             <Tooltip />
-                            <Bar dataKey="gross" fill="#FE9F43" radius={[4, 4, 0, 0]}/>
+                            <Bar dataKey="gross" fill="#F37100" radius={[4, 4, 0, 0]} isAnimationActive={!reduced} animationBegin={0} animationDuration={650} animationEasing="ease-out"/>
                         </BarChart>
                     </ResponsiveContainer>
                 </div>
