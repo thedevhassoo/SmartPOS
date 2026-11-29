@@ -12,6 +12,15 @@ test('owner registers stock and uses keyboard scanner simulation', async ({ page
     await expect(page.getByRole('link', { name: 'Storage locations', exact: true })).toHaveCount(1);
     await expect(page.getByRole('link', { name: 'CSV row decisions' })).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Location management' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Refunds & returns', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: 'Refund requests', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Refund management', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Returns & inspection', exact: true })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Refunds & returns', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Verify original receipt' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Refund and return history' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Approve or reject refund' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Initial return inspection' })).toBeVisible();
     const barcode = '000' + randomUUID().replace(/-/g, '');
     const name = 'E2E-' + barcode.slice(-8);
     const make = await page.request.post('/api/products.save', { headers: { 'X-SmartPOS': '1' }, data: {

@@ -17,7 +17,7 @@ const authModules = import.meta.glob<{
     }>;
 }>('./features/identity/*.tsx', { eager: true });
 const Login = Object.values(authModules).find(module => module.Login)?.Login;
-const retiredPages = new Set(['import-decisions', 'import-results', 'location-management']);
+const retiredPages = new Set(['import-decisions', 'import-results', 'location-management', 'refund-requests', 'refund-management', 'returns']);
 const pages = Object.values(modules).flatMap(module => module.page && !retiredPages.has(module.page.id) ? [module.page] : []);
 const sections = [
     { title: 'Overview', items: [
@@ -27,7 +27,7 @@ const sections = [
             ['products', 'Products', Package], ['inventory', 'Inventory & batches', Boxes], ['locations', 'Storage locations', MapPin], ['stock-reconciliation', 'Stock reconciliation', ClipboardList], ['stock-alerts', 'Stock & expiry alerts', Activity]
         ] },
     { title: 'Operations', items: [
-            ['import-preview', 'CSV import', FileSpreadsheet], ['offers', 'Scheduled offers', Tags], ['refund-requests', 'Refund requests', RotateCcw], ['refund-management', 'Refund management', History], ['returns', 'Returns & inspection', ShoppingCart]
+            ['import-preview', 'CSV import', FileSpreadsheet], ['offers', 'Scheduled offers', Tags], ['refunds', 'Refunds & returns', RotateCcw]
         ] },
     { title: 'Intelligence & access', items: [['insights', 'AI insights', Sparkles], ['staff', 'Staff accounts', Users]] }
 ] as const;
@@ -157,6 +157,9 @@ function Workspace({ user, onLogout }: {
                         <Route path="/import-decisions" element={<Navigate to="/import-preview" replace/>}/>
                         <Route path="/import-results" element={<Navigate to="/import-preview" replace/>}/>
                         <Route path="/location-management" element={<Navigate to="/locations" replace/>}/>
+                        <Route path="/refund-requests" element={<Navigate to="/refunds" replace/>}/>
+                        <Route path="/refund-management" element={<Navigate to="/refunds" replace/>}/>
+                        <Route path="/returns" element={<Navigate to="/refunds" replace/>}/>
                         <Route path="*" element={landing ? <Navigate to={'/' + landing.id} replace/> : <Paper className="panel">
                                 <h2>Workspace ready</h2>
                                 <p>No feature pages have been integrated for this role yet.</p>
