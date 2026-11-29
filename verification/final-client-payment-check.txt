@@ -1,0 +1,1 @@
+Payment helper assertions passed (equivalent cases to client Vitest payment.test.ts; direct Node execution).

@@ -1,0 +1,35 @@
+{
+  "users": 7,
+  "products": 64,
+  "categories": 12,
+  "locations": 12,
+  "batches": 96,
+  "completedSales": 467,
+  "saleLines": 1349,
+  "savedDrafts": 3,
+  "offers": 6,
+  "refunds": 11,
+  "refundStates": {
+    "Pending": 2,
+    "Approved": 2,
+    "Rejected": 1,
+    "Refunded": 6
+  },
+  "resellableReturns": 4,
+  "nonResellableReturns": 1,
+  "imports": 4,
+  "importRows": 11,
+  "auditRecords": 698,
+  "stockAlerts": 9,
+  "expiryAlerts": 36,
+  "actionableRecommendations": 46,
+  "insufficientDataRecommendations": 18,
+  "last30Days": {
+    "sales": 194,
+    "grossPKR": 416808.25,
+    "refundsPKR": 2958.75,
+    "netPKR": 413849.5,
+    "units": 1065
+  }
+}
+In-memory demo generation, relational projection round-trip and invariant checks passed. No database was modified.

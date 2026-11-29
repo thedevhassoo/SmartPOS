@@ -11,7 +11,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:unit": "vitest run src/features/billing/payment.test.ts src/recordOrder.test.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.14.0",

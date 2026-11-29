@@ -1,4 +1,5 @@
 import { ActionForm, Card, Table, Errors, useLoad, Options, managers, type Page, type Row } from '../../ui';
+import { newestFirst } from '../../recordOrder';
 function Stock() {
     const { data, error, refresh } = useLoad<{
         products: Row[];
@@ -27,7 +28,7 @@ function Stock() {
             <Table rows={data.products} columns={['name', 'recorded', 'available']}/>
         </Card>
         <Card title="Stock batches">
-            <Table rows={data.batches} columns={['id', 'productName', 'quantity', 'cost', 'expiry', 'received', 'blocked']}/>
+            <Table rows={newestFirst(data.batches, b => b.received)} columns={['id', 'productName', 'quantity', 'cost', 'expiry', 'received', 'blocked']}/>
         </Card>
         <ActionForm
             title="Correct batch expiry or quarantine"

@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Chip, FormControlLabel, MenuItem, TextField } 
 import { FileSpreadsheet, Upload, CheckCircle2 } from 'lucide-react';
 import { motion, useReducedMotion } from 'framer-motion';
 import { api } from '../../api';
+import { newestFirst } from '../../recordOrder';
 import { Card, Table, useLoad, managers, type Page, type Row } from '../../ui';
 
 export type Job = {
@@ -118,7 +119,7 @@ function CsvImport() {
         <Card title="Import history">
             <div className="row">
                 <TextField select size="small" label="Select an import job" value={jobId} onChange={e => chooseJob(e.target.value)} disabled={busy} sx={{ flex: 1, minWidth: 200 }}>
-                    {jobs.data.map(item => <MenuItem key={item.id} value={item.id}>{new Date(item.created).toLocaleString('en-PK')} | {item.rows.length} rows | {item.cancelled ? 'Cancelled' : item.confirmed ? 'Confirmed' : 'Preview'}</MenuItem>)}
+                    {newestFirst(jobs.data, item => item.created).map(item => <MenuItem key={item.id} value={item.id}>{new Date(item.created).toLocaleString('en-PK')} | {item.rows.length} rows | {item.cancelled ? 'Cancelled' : item.confirmed ? 'Confirmed' : 'Preview'}</MenuItem>)}
                     {jobId && !jobs.data.some(item => item.id === jobId) && <MenuItem value={jobId}>{jobId}</MenuItem>}
                 </TextField>
                 <Button disabled={busy} onClick={() => { setSnapshot(null); void refresh(); }}>Refresh</Button>

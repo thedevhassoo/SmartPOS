@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, LinearProgress, MenuItem, TextField } from '@mui/material';
 import { RotateCcw, PackageCheck, ClipboardCheck } from 'lucide-react';
 import { cash } from '../../api';
+import { newestFirst } from '../../recordOrder';
 import { ActionForm, Card, Errors, Table, all, useLoad, useUser, val, type Page, type Row } from '../../ui';
 import { RefundRequestSection } from './RefundRequestSection';
 
@@ -28,7 +29,7 @@ function RefundsAndReturns() {
     const approved = refundOptions(refunds.data.filter(r => r.state === 'Approved'));
     const inspectable = refundOptions(refunds.data.filter(r => r.state !== 'Rejected' && !r.disposition));
     const finalizable = refundOptions(refunds.data.filter(r => r.state === 'Refunded' && r.inspection && !r.disposition));
-    const displayed = filter === 'All' ? refunds.data : refunds.data.filter(r => r.state === filter);
+    const displayed = newestFirst(filter === 'All' ? refunds.data : refunds.data.filter(r => r.state === filter), r => r.requested);
     const selected = refunds.data.find(r => String(r.id) === selectedId);
     const refresh = () => { void refunds.refresh(); };
 
@@ -99,7 +100,7 @@ function RefundsAndReturns() {
                 </TextField>
                 <Button variant="outlined" onClick={refresh} disabled={refunds.loading}>Refresh</Button>
             </div>
-            <Table rows={displayed} columns={['id', 'sale', 'line', 'quantity', 'amount', 'state', 'disposition', 'restocked']} onSelect={r => setSelectedId(String(r.id))}/>
+            <Table rows={displayed} columns={['requested', 'id', 'sale', 'line', 'quantity', 'amount', 'state', 'disposition', 'restocked']} onSelect={r => setSelectedId(String(r.id))}/>
         </Card>
         {selected && <Card title="Selected refund and return details">
             <p className="refund-detail-id"><strong>Refund ID:</strong> {val(selected.id)}</p>

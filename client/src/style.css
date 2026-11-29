@@ -22,7 +22,7 @@ button:focus-visible, a:focus-visible { outline: 2px solid #D92200; outline-offs
 .workspace { min-width: 0; }
 .sidebar { background: white; border-right: 1px solid var(--border); position: sticky; top: 0; height: 100vh; overflow: auto; padding: 22px 14px 18px; display: flex; flex-direction: column; }
 .brand { display: flex; gap: 11px; align-items: center; font-size: 24px; color: var(--navy); font-weight: 800; line-height: 1.08; padding: 0 6px 26px; letter-spacing: -1px; }
-.brand-mark { background: transparent; color: var(--heading); width: 39px; height: 39px; border-radius: 10px; display: grid; place-items: center; flex: 0 0 39px; }
+.brand-mark { background: var(--orange); color: var(--navy); width: 39px; height: 39px; border-radius: 10px; display: grid; place-items: center; flex: 0 0 39px; }
 .brand span { color: #c96a17; }
 .brand small { display: block; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0; margin-top: 4px; }
 .nav-section { padding-bottom: 17px; }
@@ -125,7 +125,10 @@ tbody tr:hover { background: #fff4df; }
 .bill-line { display: grid; grid-template-columns: minmax(75px,1fr) auto auto auto; align-items: center; gap: 7px; padding: 12px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
 .bill-line-label { min-width: 0; overflow-wrap: anywhere; }
 .quantity-controls { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 6px; }
-.quantity-controls span { min-width: 23px; text-align: center; font-weight: 700; }
+.quantity-controls > .quantity-value { min-width: 3ch; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.quantity-controls > .MuiIconButton-root { flex: 0 0 30px; width: 30px; height: 30px; }
+.quantity-controls { flex-shrink: 0; }
+.history-toolbar { justify-content: space-between; flex-wrap: wrap; margin-bottom: 12px; }
 .bill-total { padding: 12px 0; }
 .bill-total > div { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; font-size: 13px; }
 .bill-total > .total-line { border-top: 1px dashed #d0d5dd; margin-top: 7px; padding-top: 13px; align-items: center; font-size: 17px; color: var(--navy); }

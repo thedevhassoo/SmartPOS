@@ -7,6 +7,7 @@ import { api, cash } from '../../api';
 import { printReceipt } from '../../components/ReceiptPrint';
 import { ReceiptDetails } from '../../components/ReceiptDetails';
 import { paymentBreakdown, paymentDecimal } from './payment';
+import { newestFirst } from '../../recordOrder';
 import { Card, Table, all, useLoad, type Page, type Row } from '../../ui';
 type Product = {
     id: string;
@@ -50,6 +51,8 @@ function Checkout() {
     const [catalog, setCatalog] = useState<Record<string, Product>>({});
     const [entries, setEntries] = useState<Entry[]>([]);
     const [quote, setQuote] = useState<Quote | null>(null);
+    const [quotedSignature, setQuotedSignature] = useState('');
+    const [quoteError, setQuoteError] = useState('');
     const [draft, setDraft] = useState('');
     const [savedSignature, setSavedSignature] = useState('');
     const [error, setError] = useState('');
@@ -70,7 +73,10 @@ function Checkout() {
     const barcodeBuffer = useRef('');
     const signature = JSON.stringify(entries);
     const saved = !!draft && signature === savedSignature;
-    const payment = quote ? paymentBreakdown(paid, quote.total) : null;
+    // Preserve the last quote for item labels, but never authorize payment against it.
+    const quoteReady = entries.length > 0 && !!quote && quotedSignature === signature && !quoting && !quoteError;
+    const quoteUpdating = entries.length > 0 && !quoteReady && !quoteError;
+    const payment = quoteReady && quote ? paymentBreakdown(paid, quote.total) : null;
     const paymentSufficient = payment !== null && payment.shortfall === 0;
     function add(product: Product) {
         setCatalog(old => ({ ...old, [product.id]: product }));
@@ -80,28 +86,33 @@ function Checkout() {
     useEffect(() => {
         const current = ++request.current;
         setChecked(false);
-        setQuote(null);
+        setQuoteError('');
         if (!entries.length) {
+            setQuote(null);
+            setQuotedSignature('');
             setQuoting(false);
             setPaid('');
             return;
         }
         setQuoting(true);
+        // Keep the existing rows and price labels mounted while the new quote arrives.
         api<Quote>('drafts.quote', { items: entries }).then(result => {
             if (request.current === current) {
                 setQuote(result);
+                setQuotedSignature(signature);
                 setPaid(paymentDecimal(result.total));
             }
         }).catch(e => {
             if (request.current === current) {
-                setError((e as Error).message);
+                setQuoteError((e as Error).message);
             }
         }).finally(() => {
             if (request.current === current) {
                 setQuoting(false);
             }
         });
-    }, [entries]);
+        return () => { if (request.current === current) ++request.current; };
+    }, [entries, signature]);
     function scan() {
         const value = barcodeBuffer.current.trim();
         if (!value || locked.current || retryPayment) {
@@ -131,7 +142,7 @@ function Checkout() {
         input.current?.focus();
     }
     async function save() {
-        if (locked.current || scanning || quoting || !quote || retryPayment) {
+        if (locked.current || scanning || !quoteReady || !quote || retryPayment) {
             return;
         }
         locked.current = true;
@@ -145,6 +156,7 @@ function Checkout() {
             setDraft(result.draft.id);
             setSavedSignature(signature);
             setQuote(result.quote);
+            setQuotedSignature(signature);
             setPaid(paymentDecimal(result.quote.total));
             setChecked(false);
             setNotice('Draft saved. Stock has not changed.');
@@ -159,10 +171,11 @@ function Checkout() {
         }
     }
     async function push() {
-        if (locked.current || scanning || quoting || (!retryPayment && (!checked || !quote || !paymentSufficient))) return;
+        if (locked.current || scanning || (!retryPayment && (!checked || !quoteReady || !quote || !paymentSufficient))) return;
         locked.current = true;
         setBusy(true);
         setError('');
+        let pushAttempted = false;
         try {
             let payment = retryPayment;
             if (!payment) {
@@ -178,6 +191,7 @@ function Checkout() {
                     setDraft(draftId);
                     setSavedSignature(signature);
                     setQuote(result.quote);
+                    setQuotedSignature(signature);
                     if (confirmedTotal !== result.quote.total) {
                         // Keep the actual amount tendered; require confirmation of the new change.
                         setChecked(false);
@@ -188,12 +202,15 @@ function Checkout() {
                 payment = { draft: draftId, paid: amounts.netPaid, received: amounts.received, change: amounts.change };
                 setRetryPayment(payment);
             }
+            pushAttempted = true;
             const result = await api<Row>('sales.push', { draft: payment.draft, key: payment.draft, paid: payment.paid, cashReceived: paymentDecimal(payment.received), paymentChecked: true });
             setRetryPayment(null);
             setDraft('');
             setSavedSignature('');
             setEntries([]);
             setQuote(null);
+            setQuotedSignature('');
+            setPaid('');
             // Use persisted server values rather than rebuilding the receipt locally.
             setReceipt(result);
             setNotice('Sale completed.');
@@ -203,18 +220,22 @@ function Checkout() {
             const message = (e as Error).message;
             // A server-declared validation failure is not an uncertain network outcome.
             // Preserve the stable key for a network failure; do not edit or collect payment again.
-            if (/insufficient available stock|paid amount differs|verify external payment|amount received must cover/i.test(message)) {
+            const validationFailure = /insufficient available stock|paid amount differs|verify external payment|amount received must cover/i.test(message);
+            if (validationFailure) {
                 setRetryPayment(null);
                 setChecked(false);
                 if (/paid amount differs/i.test(message)) {
                     try {
                         setQuote(await api<Quote>('drafts.quote', { items: entries }));
+                        setQuotedSignature(signature);
                     } catch {
                         setQuote(null);
+                        setQuotedSignature('');
+                        setQuoteError('Could not refresh the bill. Edit the bill to retry the quote.');
                     }
                 }
             }
-            setError(message + ' If the outcome is uncertain, retry the same Push; do not collect payment again.');
+            setError(message + (pushAttempted && !validationFailure ? ' If the outcome is uncertain, retry the same Push; do not collect payment again.' : ''));
         } finally {
             locked.current = false;
             setBusy(false);
@@ -325,7 +346,7 @@ function Checkout() {
                 </Card>
                 <Card title="Saved drafts">
                     <Table
-                        rows={drafts.data.map(d => ({
+                        rows={newestFirst(drafts.data, d => d.saved).map(d => ({
         id: d.id, saved: d.saved, items: d.items.length
     }))}
                         columns={['id', 'saved', 'items']}
@@ -374,13 +395,14 @@ function Checkout() {
                     {entries.map(entry => {
             const line = quote?.lines.find(item => item.product === entry.product);
             const product = catalog[entry.product];
-            return <motion.div className="bill-line" key={entry.product} layout={reduced ? false : "position"} initial={reduced ? false : { opacity: 0.4, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: 'easeOut' }}>
+            const price = typeof line?.price === 'number' ? line.price : product?.price;
+            return <motion.div className="bill-line" key={entry.product} initial={reduced ? false : { opacity: 0.4, x: 16 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: reduced ? 0 : 0.24, ease: 'easeOut' }}>
                         <div className="bill-line-label">
                             <strong title={String(line?.name ?? product?.name ?? 'Loading item')}>
                                 {String(line?.name ?? product?.name ?? 'Loading item')}
                             </strong>
                             <small>
-                                {line ? cash(Number(line.price)) : product ? cash(product.price) : 'Calculating'}
+                                {price !== undefined ? cash(price) : 'Calculating'}
                             </small>
                         </div>
                         <div className="quantity-controls">
@@ -392,7 +414,7 @@ function Checkout() {
                             >
                                 <Minus size={15}/>
                             </IconButton>
-                            <span><AnimatedValue value={entry.quantity}/></span>
+                            <span className="quantity-value" aria-live="polite">{entry.quantity}</span>
                             <IconButton
                                 size="small"
                                 aria-label="Increase quantity"
@@ -403,7 +425,7 @@ function Checkout() {
                             </IconButton>
                         </div>
                         <strong>
-                            {line ? cash(Number(line.subtotal)) : '-'}
+                            {price !== undefined ? cash(price * entry.quantity) : '-'}
                         </strong>
                         <IconButton
                             aria-label="Remove item"
@@ -416,23 +438,25 @@ function Checkout() {
                         </IconButton>
                     </motion.div>;
         })}
-                    <div className="bill-total">
+                    <div className="bill-total" aria-busy={quoteUpdating}>
+                        {quoteUpdating && <p className="muted" role="status">Updating bill total...</p>}
+                        {quoteError && <Alert severity="error" sx={{ mb: 1 }}>{quoteError}</Alert>}
                         <div>
                             <span>Subtotal</span>
                             <strong>
-                                {quote ? cash(quote.subtotal) : cash(0)}
+                                {quoteReady && quote ? cash(quote.subtotal) : entries.length ? '-' : cash(0)}
                             </strong>
                         </div>
-                        {OfferSummary && quote ? <OfferSummary offer={quote.offer} discount={quote.discount}/> : <div>
+                        {OfferSummary && quoteReady && quote ? <OfferSummary offer={quote.offer} discount={quote.discount}/> : <div>
                             <span>Offer discount</span>
                             <strong>
-                                {quote ? cash(quote.discount) : cash(0)}
+                                {quoteReady && quote ? cash(quote.discount) : entries.length ? '-' : cash(0)}
                             </strong>
                         </div>}
                         <div className="total-line">
                             <span>Total</span>
                             <strong>
-                                <AnimatedValue value={quoting ? 'Calculating...' : cash(quote?.total ?? 0)}/>
+                                {quoteReady && quote ? cash(quote.total) : entries.length ? (quoteError ? 'Unavailable' : 'Updating...') : cash(0)}
                             </strong>
                         </div>
                     </div>
@@ -442,7 +466,7 @@ function Checkout() {
                             variant="outlined"
                             className="wide-button"
                             sx={{ flex: 1 }}
-                            disabled={frozen || scanning > 0 || quoting || !quote}
+                            disabled={frozen || scanning > 0 || !quoteReady}
                             onClick={() => void save()}
                         >Save for later</Button>
                     </div>
@@ -454,10 +478,10 @@ function Checkout() {
                         fullWidth
                         label="Externally paid (PKR)"
                         slotProps={{ htmlInput: { inputMode: 'decimal' } }}
-                        error={!!quote && !retryPayment && (!payment || payment.shortfall > 0)}
-                        helperText={quote && !payment ? 'Enter a valid amount with up to two decimal places.' : undefined}
+                        error={quoteReady && !retryPayment && paid !== '' && (!payment || payment.shortfall > 0)}
+                        helperText={quoteReady && !payment && paid !== '' ? 'Enter a valid amount with up to two decimal places.' : undefined}
                         value={paid}
-                        disabled={frozen || !quote}
+                        disabled={frozen || !quoteReady}
                         onChange={e => {
             setPaid(e.target.value);
             setChecked(false);
@@ -465,7 +489,7 @@ function Checkout() {
                         size="small"
                     />
                     <div className="payment-breakdown" aria-live="polite">
-                        <div><span>Bill total</span><strong>{cash(quote?.total ?? 0)}</strong></div>
+                        <div><span>Bill total</span><strong>{quoteReady && quote ? cash(quote.total) : entries.length ? '-' : cash(0)}</strong></div>
                         <div><span>Amount received</span><strong>{payment ? cash(payment.received) : '-'}</strong></div>
                         {payment && payment.shortfall > 0 ? (
                             <div className="payment-balance payment-shortfall">
@@ -479,16 +503,16 @@ function Checkout() {
                     </div>
                     <FormControlLabel control={<Checkbox
                             checked={checked}
-                            disabled={!paymentSufficient || frozen || quoting}
+                            disabled={!paymentSufficient || frozen || !quoteReady}
                             onChange={e => setChecked(e.target.checked)}
                         />} label="External payment received and checked"/>
                     {payment && payment.change > 0 && <p className="muted">Return {cash(payment.change)} to the customer before confirming.</p>}
-                    {retryPayment && <Alert severity="warning" sx={{ mb: 2 }}>The prior Push has an uncertain outcome. Retry the same payment without collecting it again.</Alert>}
+                    {!busy && retryPayment && <Alert severity="warning" sx={{ mb: 2 }}>The prior Push has an uncertain outcome. Retry the same payment without collecting it again.</Alert>}
                     <Button
                         fullWidth
                         className="wide-button"
                         variant="contained"
-                        disabled={busy || scanning > 0 || quoting || (!retryPayment && (!checked || !quote || !paymentSufficient))}
+                        disabled={busy || scanning > 0 || (!retryPayment && (!checked || !quoteReady || !paymentSufficient))}
                         onClick={() => void push()}
                     >
                         {busy ? <CircularProgress size={19} color="inherit"/> : retryPayment ? 'Retry same Push' : 'Push paid bill'}
